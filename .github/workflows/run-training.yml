@@ -1,0 +1,127 @@
+---
+name: Run Training
+run-name: "Training: ${{ inputs.run }} on ${{ github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Run directory under runs/"
+        required: true
+        type: choice
+        options:
+          - example-run
+
+jobs:
+  run-training:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+
+      - name: Run opentofu
+        env:
+          run_dir: "runs/${{ inputs.run }}"
+          TF_IN_AUTOMATION: 1
+          TF_INPUT: 0
+
+          ARM_CLIENT_ID: "${{ secrets.ARM_CLIENT_ID }}"
+          ARM_CLIENT_SECRET: "${{ secrets.ARM_CLIENT_SECRET }}"
+          ARM_TENANT_ID: "${{ secrets.ARM_TENANT_ID }}"
+          ARM_SUBSCRIPTION_ID: "${{ secrets.ARM_SUBSCRIPTION_ID }}"
+
+          DIGITALOCEAN_TOKEN: "${{ secrets.DIGITALOCEAN_TOKEN }}"
+
+          SCW_DEFAULT_ORGANIZATION_ID: "${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}"
+          SCW_DEFAULT_PROJECT_ID: "${{ secrets.SCW_DEFAULT_PROJECT_ID }}"
+          SCW_ACCESS_KEY: "${{ secrets.SCW_ACCESS_KEY }}"
+          SCW_SECRET_KEY: "${{ secrets.SCW_SECRET_KEY }}"
+
+        run: |
+          nix develop --command tofu -chdir=tofu init
+          nix develop --command tofu -chdir=tofu validate
+          nix develop --command tofu -chdir=tofu plan -out="$(pwd)/${run_dir}/plan.out" -var-file="$(pwd)/${run_dir}/tfvars.json"
+          nix develop --command tofu -chdir=tofu apply -auto-approve "$(pwd)/${run_dir}/plan.out"
+
+      - name: Write out cluster.json
+        env:
+          run_dir: "runs/${{ inputs.run }}"
+          TF_IN_AUTOMATION: 1
+          TF_INPUT: 0
+        run: |
+          nix develop --command tofu -chdir=tofu output -json cluster_nodes > "$(pwd)/${run_dir}/cluster.json"
+          cat ${run_dir}/cluster.json
+
+      - name: Configure ssh key
+        run: |
+          mkdir -p ~/.ssh/
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Configure nodes
+        working-directory: runs/${{ inputs.run }}
+        run: |
+          set -eo pipefail
+          ../../pcp_cluster_mgmt.py check-ssh
+          ../../pcp_cluster_mgmt.py configure
+          ../../pcp_cluster_mgmt.py check-bootstrap
+          ../../pcp_cluster_mgmt.py start-training
+
+      - name: Wait for training to complete
+        id: wait-training
+        continue-on-error: true
+        working-directory: runs/${{ inputs.run }}
+        run: |
+          ../../pcp_cluster_mgmt.py wait-for-training
+          exit ${?}
+
+      - name: Collect logs
+        if: always()
+        working-directory: runs/${{ inputs.run }}
+        run: |
+          ../../pcp_cluster_mgmt.py collect-logs --output-dir logs
+
+      - name: Upload logs as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-logs-${{ inputs.run }}
+          path: runs/${{ inputs.run }}/logs/
+          retention-days: 30
+
+      - name: Check training result
+        if: always()
+        run: |
+          if [ "${{ steps.wait-training.outcome }}" != "success" ]; then
+            echo "Training failed or was cancelled"
+            exit 1
+          fi
+
+      - name: Teardown infrastructure
+        if: always()
+        env:
+          run_dir: "runs/${{ inputs.run }}"
+          TF_IN_AUTOMATION: 1
+          TF_INPUT: 0
+
+          ARM_CLIENT_ID: "${{ secrets.ARM_CLIENT_ID }}"
+          ARM_CLIENT_SECRET: "${{ secrets.ARM_CLIENT_SECRET }}"
+          ARM_TENANT_ID: "${{ secrets.ARM_TENANT_ID }}"
+          ARM_SUBSCRIPTION_ID: "${{ secrets.ARM_SUBSCRIPTION_ID }}"
+
+          DIGITALOCEAN_TOKEN: "${{ secrets.DIGITALOCEAN_TOKEN }}"
+
+          SCW_DEFAULT_ORGANIZATION_ID: "${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}"
+          SCW_DEFAULT_PROJECT_ID: "${{ secrets.SCW_DEFAULT_PROJECT_ID }}"
+          SCW_ACCESS_KEY: "${{ secrets.SCW_ACCESS_KEY }}"
+          SCW_SECRET_KEY: "${{ secrets.SCW_SECRET_KEY }}"
+        run: |
+          nix develop --command tofu -chdir=tofu destroy -auto-approve -var-file="$(pwd)/${run_dir}/tfvars.json"

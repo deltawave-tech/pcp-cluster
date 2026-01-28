@@ -1,0 +1,9 @@
+.terraform.lock.hcl
+.terraform.tfstate.lock.info
+.terraform/
+tofu/terraform.tfstate
+terraform.tfstate.backup
+
+# Artifacts of single runs
+plan.out
+cluster.json

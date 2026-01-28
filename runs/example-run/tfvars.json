@@ -1,0 +1,44 @@
+{
+    "run_id": "example-run",
+
+    "gcp_project_id": "YOUR_GCP_PROJECT_ID",
+    "azure_subscription_id": "YOUR_AZURE_SUBSCRIPTION_ID",
+
+    "git_repo_owner": "YOUR_ORG_OR_USERNAME",
+    "git_repo_name": "pcp",
+    "nix_binary_cache_url": "https://YOUR_CACHE.cachix.org",
+    "nix_binary_cache_key": "YOUR_CACHE.cachix.org-1:YOUR_PUBLIC_KEY",
+    "cachix_cache_name": "YOUR_CACHE",
+
+    "ssh_keys": [
+        "ssh-ed25519 YOUR_SSH_PUBLIC_KEY user@example.com"
+    ],
+
+    "azure_nodes": [
+        {
+            "location": "westeurope",
+            "vm_size": "Standard_D2as_v4",
+            "num_workers": 2,
+            "backend": "cpu"
+        }
+    ],
+
+    "digitalocean_nodes": [
+        {
+            "region": "nyc3",
+            "droplet_size": "s-2vcpu-2gb",
+            "num_workers": 2,
+            "backend": "cpu"
+        }
+    ],
+
+    "gcp_nodes": [
+        {
+            "region": "europe-west4",
+            "zone": "europe-west4-a",
+            "machine_type": "e2-small",
+            "num_workers": 2,
+            "backend": "cpu"
+        }
+    ]
+}

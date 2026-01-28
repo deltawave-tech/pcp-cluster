@@ -1,0 +1,69 @@
+#cloud-config
+
+package_update: true
+packages:
+  - less
+  - tmux
+
+users:
+  - default
+  - name: training
+    groups: sudo
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys: ${ssh_keys}
+
+write_files:
+  - path: /root/nix-install.sh
+    source:
+      uri: https://nixos.org/nix/install
+    permissions: "0755"
+    owner: "root:root"
+
+runcmd:
+  # On DigitalOcean the machine-id is reset. (See
+  # https://serverfault.com/questions/1058259/journalctl-stops-working-randomly-after-boot-on-digitalocean-droplet). We
+  # have to restart journald to get proper logging.
+  - "systemctl restart systemd-journald.service"
+
+  # Create a small swapdisk
+  - "dd if=/dev/zero of=/swapdisk bs=1M count=1024"
+  - "chmod 600 /swapdisk"
+  - "mkswap /swapdisk"
+  - "swapon /swapdisk"
+  # Install Nix and initial setup
+  - "HOME=/root /root/nix-install.sh --daemon --yes"
+  - "echo 'experimental-features = nix-command flakes' >> /etc/nix/nix.conf"
+  - "echo 'accept-flake-config = true' >> /etc/nix/nix.conf"
+  - "echo 'substituters = https://cache.nixos.org ${nix_binary_cache_url}' >> /etc/nix/nix.conf"
+  - "echo 'trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= ${nix_binary_cache_key}' >> /etc/nix/nix.conf"
+  - ". /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh"
+  # Install cachix and pcp
+  - "nix profile add cachix"
+  - "cachix use ${cachix_cache_name}"
+  - "systemctl restart nix-daemon.service"
+  - "nix profile add github:${git_repo_owner}/${git_repo_name}/${pcp_git_ref}"
+  # Setup systemd user services for training user
+  - "loginctl enable-linger training"
+
+  # Conditional commands based on backend
+  ### %{ if backend == "rocm" }
+  # See
+  # https://learn.microsoft.com/en-us/azure/virtual-machines/linux/azure-n-series-amd-gpu-driver-linux-installation-guide
+  - 'apt-get --yes install "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)" python3-setuptools python3-wheel'
+  - "usermod -a -G render,video training"
+  # Ensure the new groups are propagated properly: terminate all sessions related to training
+  - "loginctl terminate-user training"
+  - "wget https://repo.radeon.com/amdgpu-install/7.1.1/ubuntu/noble/amdgpu-install_7.1.1.70101-1_all.deb"
+  - "apt-get --yes install ./amdgpu-install_7.1.1.70101-1_all.deb"
+  - "apt-get update"
+  - "apt-get --yes install amdgpu-dkms rocm"
+  - "modprobe amdgpu"
+  ### %{ endif }
+  ### %{ if provider == "gcp" && backend == "cuda" }
+  - "apt-get --yes install nvidia-headless-580-server nvidia-utils-580-server"
+  - "modprobe nvidia"
+  ### %{ endif }
+
+  # Flag that installation is complete
+  - 'echo "BOOTSTRAP OK: $(date)" > /var/log/bootstrap-ok'
